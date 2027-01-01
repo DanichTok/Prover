@@ -10,7 +10,8 @@ from .models import ScanResult
 from .scoring import compute_score, verdict
 
 
-def build_report(player: str, result: ScanResult, signatures_version: int) -> dict:
+def build_report(player: str, result: ScanResult, signatures_version: int,
+                 elevated: bool | None = None) -> dict:
     score = compute_score(result.findings)
     findings_sorted = sorted(result.findings, key=lambda f: -f.weight)
     return {
@@ -20,6 +21,7 @@ def build_report(player: str, result: ScanResult, signatures_version: int) -> di
         "scanned_at": datetime.now(timezone.utc).isoformat(),
         "signatures_version": signatures_version,
         "consent": "scan run locally with player's voluntary consent",
+        "elevated": elevated,
         "score": score,
         "verdict": verdict(score),
         "findings": [f.to_dict() for f in findings_sorted],
@@ -123,3 +125,81 @@ def print_console(report: dict) -> None:
         print("\nОшибки/недоступно:")
         for n in report["errors"]:
             print(f"  - {n}")
+
+
+def write_text(report: dict, path) -> None:
+    """Текстовый отчёт (.txt) — формат как у скриншар-тулов: легко кидать в Discord/ЛС."""
+    lines: list[str] = []
+    lines.append("=" * 70)
+    lines.append("Prover Check — отчёт проверки ПК (RASTMI/RustMe)")
+    lines.append("=" * 70)
+    lines.append(f"Игрок:        {report.get('player') or '—'}")
+    lines.append(f"Время:        {report.get('scanned_at', '')}")
+    lines.append(f"Версия:       {report.get('version', '')} (сигнатуры v{report.get('signatures_version', '')})")
+    lines.append(f"Права админа: {report.get('elevated')}")
+    lines.append(f"Скоринг:      {report.get('score')} / 100")
+    lines.append(f"Вердикт:      {report.get('verdict', '')}")
+    lines.append("")
+    lines.append(f"НАХОДКИ ({len(report.get('findings', []))}):")
+    lines.append("-" * 70)
+    if not report.get("findings"):
+        lines.append("  (нет)")
+    for f in report.get("findings", []):
+        lines.append(f"[{f.get('weight')}] [{f.get('category')}] {f.get('name')}")
+        if f.get("path"):
+            lines.append(f"    Путь:    {f['path']}")
+        if f.get("modified"):
+            lines.append(f"    Изменён: {f['modified']}")
+        if f.get("sha256"):
+            lines.append(f"    SHA-256: {f['sha256']}")
+        if f.get("evidence"):
+            lines.append(f"    {f['evidence']}")
+    inv = report.get("inventory", {})
+    if inv.get("mods"):
+        lines.append("")
+        lines.append(f"МОДЫ ({len(inv['mods'])}):")
+        for m in inv["mods"]:
+            lines.append(f"  - {m.get('name')}  sha256:{str(m.get('sha256',''))[:16]}  {m.get('modified','')}")
+    if inv.get("java_processes"):
+        lines.append("")
+        lines.append("JAVA-ПРОЦЕССЫ:")
+        for p in inv["java_processes"]:
+            lines.append(f"  - PID {p.get('pid')} {p.get('name')}: {str(p.get('cmdline',''))[:200]}")
+    if inv.get("artifact_files"):
+        lines.append("")
+        lines.append(f"СЛЕДЫ ЗАПУСКА ({len(inv['artifact_files'])}):")
+        for a in inv["artifact_files"][:100]:
+            lines.append(f"  - [{a.get('kind')}] {a.get('name')}  {a.get('modified','')}")
+    if inv.get("services"):
+        lines.append("")
+        lines.append("ПОДОЗРИТЕЛЬНЫЕ СЛУЖБЫ/ДРАЙВЕРЫ:")
+        for s in inv["services"]:
+            lines.append(f"  - {s.get('name')} ({s.get('state','')}) {s.get('display','')}")
+    if inv.get("usb_devices"):
+        lines.append("")
+        lines.append(f"USB-УСТРОЙСТВА В ИСТОРИИ ({len(inv['usb_devices'])}):")
+        for d in inv["usb_devices"]:
+            lines.append(f"  - VID_{d.get('vid')} PID_{d.get('pid')} serial={d.get('serial')}")
+    if inv.get("alt_accounts"):
+        lines.append("")
+        lines.append("ПРОФИЛИ/АЛЬТ-АККАУНТЫ:")
+        for a in inv["alt_accounts"]:
+            lines.append(f"  - {a.get('account')}  ({a.get('source','')})")
+    if inv.get("scripts"):
+        lines.append("")
+        lines.append("СКРИПТЫ/МАКРОСЫ:")
+        for s in inv["scripts"]:
+            lines.append(f"  - {s.get('path')}  {s.get('modified','')}")
+    if report.get("notes"):
+        lines.append("")
+        lines.append("ПРИМЕЧАНИЯ:")
+        for n in report["notes"]:
+            lines.append(f"  - {n}")
+    if report.get("errors"):
+        lines.append("")
+        lines.append("ОШИБКИ ДОСТУПА:")
+        for n in report["errors"]:
+            lines.append(f"  - {n}")
+    lines.append("")
+    lines.append("Скоринг — не вердикт: решение принимает стафф после ручной проверки.")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
