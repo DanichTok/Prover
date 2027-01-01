@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import sys
 from pathlib import Path
 
 
@@ -30,7 +31,19 @@ class SignatureDB:
         candidates = [
             here.parent.parent / "signatures" / "signatures.json",
             Path.cwd() / "signatures" / "signatures.json",
+            Path.cwd() / "signatures.json",
         ]
+        # PyInstaller (.exe): сигнатуры лежат во временном каталоге сборки
+        # (_MEIPASS) и/или рядом с .exe — программа должна находить их в обоих местах.
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.insert(0, Path(meipass) / "signatures" / "signatures.json")
+        if getattr(sys, "frozen", False):
+            exe_dir = Path(sys.executable).resolve().parent
+            candidates += [
+                exe_dir / "signatures.json",
+                exe_dir / "signatures" / "signatures.json",
+            ]
         for cand in candidates:
             if cand.is_file():
                 return cls.load(cand)

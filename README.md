@@ -120,6 +120,11 @@ JSON/HTML, GUI на Tkinter, тесты, сборка релизного ZIP
 `packaging/build_windows.ps1` через PyInstaller). Далее — Windows-специфика
 (разбор Prefetch/ShellBags/USN) и база хэшей. См. [`PLAN.md`](PLAN.md).
 
-**Скачать и протестировать:** на странице GitHub Releases лежит
-`ProverCheck-v0.2.0.zip` (+ `.sha256`). Распаковать, поставить Python 3.11+,
-запустить `python gui_app.py`.
+**Скачать и протестировать:** на странице GitHub Releases (v0.2.1+) лежит
+готовый **`ProverCheck.exe`** — скачать и запустить, Python не нужен
+(неподписанный exe: SmartScreen может показать предупреждение — «Подробнее» →
+«Выполнить в любом случае», сверку — по `ProverCheck.exe.sha256`). Рядом лежат
+ZIP-архив с exe и `signatures.json` (можно класть рядом с exe для обновления
+сигнатур без пересборки). Из исходников запуск прежний: Python 3.11+,
+`python gui_app.py`. Сборку exe выполняет GitHub Actions workflow
+`.github/workflows/build-exe.yml` на Windows-раннере.
