@@ -2,17 +2,9 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
-from .models import ScanResult
-from .report import build_report, print_console, write_html, write_json
-from .scanners import (
-    default_locations,
-    scan_artifact_dir,
-    scan_minecraft_dir,
-    scan_processes,
-    scan_tree,
-)
+from .report import print_console, write_html, write_json
+from .service import ScanRequest, run_scan
 from .signatures import SignatureDB
 
 SCOPE_TEXT = """Prover Check выполнит локальную проверку этого ПК:
@@ -29,6 +21,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="prover-check",
         description="Добровольная проверка ПК игрока на читы RASTMI/RustMe (скриншар).",
     )
+    p.add_argument("--gui", action="store_true",
+                   help="Запустить графический интерфейс вместо консольного режима")
     p.add_argument("--player", default="", help="Ник проверяемого игрока")
     p.add_argument("--out", default="prover-report.json", help="Путь JSON-отчёта")
     p.add_argument("--html", default="prover-report.html", help="Путь HTML-отчёта")
@@ -64,6 +58,12 @@ def _confirm_consent(args: argparse.Namespace) -> bool:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
+    if args.gui:
+        # Ленивый импорт: GUI нужен не всем (серверы, тесты без дисплея).
+        from .gui import main as gui_main
+
+        return gui_main()
+
     if not _confirm_consent(args):
         print("Проверка отменена: нет подтверждения согласия игрока.")
         return 2
@@ -74,42 +74,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Ошибка загрузки сигнатур: {exc}", file=sys.stderr)
         return 2
 
-    result = ScanResult()
+    request = ScanRequest(
+        player=args.player,
+        roots=args.root,
+        minecraft_dirs=args.minecraft_dir,
+        prefetch_dir=args.prefetch_dir,
+        recent_dir=args.recent_dir,
+        use_defaults=not args.no_defaults,
+        include_processes=not args.no_processes,
+        include_artifacts=True,
+        max_files=args.max_files,
+        max_hash_mb=args.max_hash_mb,
+    )
+    report, _result = run_scan(request, db=db, progress=lambda msg: print(f"... {msg}"))
 
-    if not args.no_defaults:
-        locs = default_locations()
-        seen: set[str] = set()
-        for mc in locs["minecraft"]:
-            if mc.is_dir() and str(mc) not in seen:
-                seen.add(str(mc))
-                scan_minecraft_dir(mc, db, result, args.max_files, args.max_hash_mb)
-        for generic in locs["generic"]:
-            if generic.is_dir() and str(generic) not in seen:
-                seen.add(str(generic))
-                scan_tree(generic, db, result, args.max_files, args.max_hash_mb)
-        for folder in args.prefetch_dir and [Path(args.prefetch_dir)] or locs["prefetch"]:
-            scan_artifact_dir(folder, "prefetch", db, result)
-        for folder in args.recent_dir and [Path(args.recent_dir)] or locs["recent"]:
-            scan_artifact_dir(folder, "recent", db, result)
-
-    for mc in args.minecraft_dir:
-        scan_minecraft_dir(mc, db, result, args.max_files, args.max_hash_mb)
-    for root in args.root:
-        scan_tree(root, db, result, args.max_files, args.max_hash_mb)
-
-    if args.prefetch_dir and not args.no_defaults:
-        pass  # уже обработан выше через locs override-логику
-    elif args.prefetch_dir:
-        scan_artifact_dir(args.prefetch_dir, "prefetch", db, result)
-    if args.recent_dir and not args.no_defaults:
-        pass
-    elif args.recent_dir:
-        scan_artifact_dir(args.recent_dir, "recent", db, result)
-
-    if not args.no_processes:
-        scan_processes(db, result)
-
-    report = build_report(args.player, result, db.version)
     write_json(report, args.out)
     write_html(report, args.html)
     print_console(report)
