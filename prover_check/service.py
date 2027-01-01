@@ -13,6 +13,7 @@ from .scanners import (
     default_locations,
     scan_artifact_dir,
     scan_deep_tree,
+    scan_launcher_dir,
     scan_minecraft_dir,
     scan_processes,
     scan_scripts,
@@ -30,6 +31,7 @@ class ScanRequest:
     player: str = ""
     roots: list[str] = field(default_factory=list)  # обычные папки (--root)
     minecraft_dirs: list[str] = field(default_factory=list)  # папки .minecraft
+    launcher_dirs: list[str] = field(default_factory=list)  # папки RustMeLauncher
     prefetch_dir: str = ""
     recent_dir: str = ""
     use_defaults: bool = True
@@ -58,6 +60,7 @@ def run_scan(
 
     result = ScanResult()
     seen: set[str] = set()
+    seen_launcher: set[str] = set()
 
     def scan_mc(path: str | Path) -> None:
         key = str(Path(path))
@@ -75,6 +78,14 @@ def run_scan(
         scan_tree(path, db, result, request.max_files,
                   request.max_hash_mb, progress_callback=progress)
 
+    def scan_launcher(path: str | Path) -> None:
+        key = str(Path(path))
+        if key in seen_launcher:
+            return
+        seen_launcher.add(key)
+        scan_launcher_dir(path, db, result, request.max_files,
+                          request.max_hash_mb, progress_callback=progress)
+
     locs = default_locations()
 
     if request.use_defaults:
@@ -82,6 +93,12 @@ def run_scan(
         for mc in locs["minecraft"]:
             if mc.is_dir():
                 scan_mc(mc)
+
+        launcher_candidates = [p for p in locs.get("launcher", []) if p.is_dir()]
+        if launcher_candidates:
+            stage("Папка лаунчера RustMe...")
+            for launcher in launcher_candidates:
+                scan_launcher(launcher)
 
         stage("Downloads и Desktop...")
         for generic in locs["generic"]:
@@ -116,6 +133,10 @@ def run_scan(
         stage("Указанные папки...")
         for root in request.roots:
             scan_root(root)
+    if request.launcher_dirs:
+        stage("Указанные папки лаунчера RustMe...")
+        for launcher in request.launcher_dirs:
+            scan_launcher(launcher)
 
     if request.deep and request.deep_root:
         stage("Глубокая проверка (переименованные файлы)...")
@@ -133,6 +154,7 @@ def run_scan(
         collect_services(db, result)
         collect_usb_devices(db, result)
         mc_for_accounts = list(request.minecraft_dirs)
+        mc_for_accounts += [str(p) for p in result.inventory.get("launcher_mc_dirs", [])]
         if request.use_defaults:
             mc_for_accounts += [str(p) for p in locs["minecraft"] if p.is_dir()]
         collect_alt_accounts(mc_for_accounts, result)

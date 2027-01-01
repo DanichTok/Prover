@@ -43,7 +43,7 @@ jobs:
           python-version: "3.12"
 
       - name: Установить PyInstaller
-        run: python -m pip install --upgrade pip pyinstaller
+        run: python -m pip install --upgrade pip pyinstaller psutil
 
       - name: Собрать ProverCheck.exe (PyInstaller, один файл, GUI)
         run: >

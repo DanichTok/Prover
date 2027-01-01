@@ -12,7 +12,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 
-python -m pip install --upgrade pyinstaller
+python -m pip install --upgrade pyinstaller psutil
 python -m PyInstaller --onefile --windowed --name ProverCheck `
   --add-data "signatures;signatures" `
   --collect-submodules prover_check `
