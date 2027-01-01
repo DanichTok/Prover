@@ -42,6 +42,12 @@ class ScanResult:
             "java_processes": [],
             "suspicious_processes": [],
             "artifact_files": [],
+            "services": [],
+            "services_count": 0,
+            "usb_devices": [],
+            "alt_accounts": [],
+            "scripts": [],
+            "deep_candidates": 0,
         }
     )
 

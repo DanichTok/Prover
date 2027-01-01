@@ -400,3 +400,285 @@ def default_locations() -> dict[str, list[Path]]:
     else:
         locs["minecraft"] = [home / ".minecraft"]
     return locs
+
+
+# ---------------------------------------------------------------------------
+# Глубокая проверка и дополнительные коллекторы (GUI-разделы).
+# ---------------------------------------------------------------------------
+
+import re as _re
+
+DEEP_SKIP_TOP_DIRS = {
+    "Windows", "Program Files", "Program Files (x86)", "ProgramData",
+    "Recovery", "System Volume Information", "$Recycle.Bin",
+    "Documents and Settings",
+}
+
+SCRIPT_EXTS = {".ahk", ".vbs", ".js", ".py", ".ps1", ".bat", ".cmd", ".macro"}
+SCRIPT_KEYWORDS = (
+    "macro", "autoclick", "auto_click", "autoclicker", "recoil",
+    "clicker", "ahk", "ghub", "logitech", "razer", "bloody",
+)
+
+SERVICE_SUSPICIOUS_KEYWORDS = (
+    "spoofer", "injector", "cheat", "meriada", "akcel", "aethelis",
+    "nemezida", "blasted", "hwid", "shaiba",
+)
+
+
+def scan_deep_tree(root, db: SignatureDB, result: ScanResult,
+                   max_files: int = 60000, max_hash_mb: int = 200,
+                   progress_callback=None) -> None:
+    """Глубокий поиск переименованных файлов по магическим байтам.
+
+    Обычный скан смотрит только по расширениям. Здесь любой файл
+    (до лимита) проверяется по первым байтам: ZIP (PK) — это JAR/ZIP
+    под чужим именем, MZ — исполняемый файл под чужим именем.
+    """
+    root = Path(root)
+    if not root.is_dir():
+        result.errors.append(f"Папка глубокой проверки не найдена: {root}")
+        return
+    result.scanned_paths.append(str(root) + " [deep]")
+    count = 0
+    candidates = 0
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        current = Path(dirpath)
+        if current == root:
+            dirnames[:] = [d for d in dirnames
+                           if d not in SKIP_DIRS and d not in DEEP_SKIP_TOP_DIRS]
+        else:
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+
+        for fname in filenames:
+            count += 1
+            if count > max_files:
+                result.notes.append(
+                    f"Глубокая проверка: достигнут лимит {max_files} файлов в {root}")
+                result.inventory["deep_candidates"] = candidates
+                return
+            if progress_callback is not None and count % 1000 == 0:
+                progress_callback(f"Глубокая проверка: просмотрено {count} файлов...")
+
+            path = current / fname
+            ext = path.suffix.lower()
+            if ext in SUSPICIOUS_EXTS:
+                continue  # их уже покрывает обычный скан
+            try:
+                if path.stat().st_size < 4:
+                    continue
+                with open(path, "rb") as fh:
+                    magic = fh.read(4)
+            except OSError:
+                continue
+
+            is_zip = magic[:2] == b"PK"
+            is_pe = magic[:2] == b"MZ"
+            if not is_zip and not is_pe:
+                continue
+            candidates += 1
+            sha, _within = sha256_file(path, max_hash_mb)
+
+            if is_zip:
+                _check_jar_entries(path, db, result, sha)
+                for sig in db.match_file(fname, str(path)):
+                    result.add(Finding(
+                        category="jar", name=sig["name"], weight=int(sig["weight"]),
+                        path=str(path),
+                        evidence="Переименованный JAR/ZIP (сигнатура PK), старое имя: " + sig.get("note", ""),
+                        sha256=sha, modified=iso_mtime(path)))
+            else:  # MZ: переименованный exe/dll
+                hit = db.match_hash(sha) if sha else None
+                if hit:
+                    result.add(Finding(
+                        category="hash", name=hit.get("name", "Известный чит по хэшу"),
+                        weight=int(hit.get("weight", 95)), path=str(path),
+                        evidence=hit.get("note", "SHA-256 совпал с базой сигнатур"),
+                        sha256=sha, modified=iso_mtime(path)))
+                else:
+                    for sig in db.match_file(fname, str(path)):
+                        result.add(Finding(
+                            category="file", name=sig["name"], weight=int(sig["weight"]),
+                            path=str(path),
+                            evidence="Переименованный исполняемый файл (MZ): " + sig.get("note", ""),
+                            sha256=sha, modified=iso_mtime(path)))
+                    result.add(Finding(
+                        category="deep", name="Переименованный исполняемый файл (MZ)",
+                        weight=30, path=str(path),
+                        evidence="Файл с чужим расширением начинается с MZ — исполняемый файл под другим именем",
+                        sha256=sha, modified=iso_mtime(path)))
+    result.inventory["deep_candidates"] = candidates
+    result.notes.append(f"Глубокая проверка {root}: кандидатов по магическим байтам — {candidates}")
+
+
+def parse_sc_query(text: str) -> list[dict]:
+    """Парсит вывод `sc query` в список {name, display, state}."""
+    entries: list[dict] = []
+    current: dict | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("SERVICE_NAME:"):
+            if current and "state" in current:
+                entries.append(current)
+            current = {"name": stripped.split(":", 1)[1].strip(), "display": "", "state": ""}
+        elif current is not None and stripped.startswith("DISPLAY_NAME:"):
+            current["display"] = stripped.split(":", 1)[1].strip()
+        elif current is not None and stripped.startswith("STATE"):
+            parts = stripped.split()
+            current["state"] = parts[-1] if parts else ""
+    if current and "state" in current:
+        entries.append(current)
+    return [e for e in entries if e.get("name")]
+
+
+def collect_services(db: SignatureDB, result: ScanResult) -> None:
+    """Службы и драйверы Windows; в находки — только подозрительные по именам."""
+    if not sys.platform.startswith("win"):
+        result.notes.append("Службы Windows: доступно только на Windows (пропущено).")
+        return
+    suspicious: list[dict] = []
+    total = 0
+    for kind in ("service", "driver"):
+        try:
+            proc = subprocess.run(
+                ["sc", "query", "type=", kind, "state=", "all"],
+                capture_output=True, timeout=60, check=False,
+            )
+            text = proc.stdout.decode("cp866", errors="ignore") if proc.stdout else ""
+        except (OSError, subprocess.SubprocessError) as exc:
+            result.errors.append(f"sc query ({kind}): {exc}")
+            continue
+        entries = parse_sc_query(text)
+        total += len(entries)
+        for entry in entries:
+            haystack = (entry["name"] + " " + entry.get("display", "")).lower()
+            if any(k in haystack for k in SERVICE_SUSPICIOUS_KEYWORDS):
+                entry = dict(entry, kind=kind)
+                suspicious.append(entry)
+                result.add(Finding(
+                    category="service",
+                    name=f"Подозрительная служба/драйвер: {entry['name']}",
+                    weight=40, path=entry.get("display", ""),
+                    evidence=f"{kind}, состояние: {entry.get('state', '')}"))
+    result.inventory["services_count"] = total
+    result.inventory["services"] = suspicious
+    result.notes.append(f"Служб и драйверов проверено: {total}, подозрительных: {len(suspicious)}")
+
+
+def parse_usbstor_names(names: list[str]) -> list[dict]:
+    """Имена ключей USBSTOR -> {vid, pid, serial, raw}."""
+    devices = []
+    for raw in names:
+        parts = raw.split("\\")
+        head = parts[0] if parts else raw
+        serial = parts[1] if len(parts) > 1 else ""
+        match = _re.search(r"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", head)
+        devices.append({
+            "vid": match.group(1) if match else "",
+            "pid": match.group(2) if match else "",
+            "serial": serial,
+            "raw": raw,
+        })
+    return devices
+
+
+def collect_usb_devices(db: SignatureDB, result: ScanResult) -> None:
+    """История USB-устройств из реестра (Windows). Только инвентарь + явные ключевые слова."""
+    if not sys.platform.startswith("win"):
+        result.notes.append("USB Detective: история устройств доступна только на Windows (пропущено).")
+        return
+    try:
+        import winreg  # type: ignore
+    except Exception as exc:  # pragma: no cover
+        result.errors.append(f"winreg недоступен: {exc}")
+        return
+    names: list[str] = []
+    try:
+        key = winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Enum\USBSTOR",
+            0, winreg.KEY_READ,
+        )
+        index = 0
+        while True:
+            try:
+                names.append(winreg.EnumKey(key, index))
+            except OSError:
+                break
+            index += 1
+        winreg.CloseKey(key)
+    except OSError as exc:
+        result.errors.append(f"USBSTOR недоступен: {exc}")
+        return
+    devices = parse_usbstor_names(names)
+    result.inventory["usb_devices"] = devices
+    for dev in devices:
+        haystack = dev["raw"].lower()
+        if any(k in haystack for k in ("spoofer", "injector", "cheat", "loader")):
+            result.add(Finding(
+                category="usb", name="Подозрительное USB-устройство",
+                weight=35, path=dev["raw"],
+                evidence=f"VID_{dev['vid']} PID_{dev['pid']} serial={dev['serial']}"))
+
+
+def collect_alt_accounts(mc_dirs, result: ScanResult) -> None:
+    """Имена профилей из launcher_profiles.json (инвентарь для стаффа, без скоринга)."""
+    seen: set[tuple[str, str]] = set()
+    for mc in mc_dirs:
+        profile = Path(mc) / "launcher_profiles.json"
+        if not profile.is_file():
+            continue
+        try:
+            data = json.loads(profile.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        profiles = data.get("profiles", {}) if isinstance(data, dict) else {}
+        names: list[str] = []
+        if isinstance(profiles, dict):
+            names = list(profiles.keys())
+        elif isinstance(profiles, list):
+            names = [str(p.get("name", "")) for p in profiles if isinstance(p, dict)]
+        for name in names:
+            if not name:
+                continue
+            key = (name, str(profile))
+            if key in seen:
+                continue
+            seen.add(key)
+            result.inventory["alt_accounts"].append(
+                {"account": name, "source": str(profile)})
+
+
+def scan_scripts(roots, db: SignatureDB, result: ScanResult,
+                 max_files: int = 5000) -> None:
+    """Скрипты и макросы в Downloads/Desktop/Documents: только контекст-находки."""
+    count = 0
+    for root in roots:
+        root = Path(root)
+        if not root.is_dir():
+            continue
+        result.scanned_paths.append(str(root) + " [scripts]")
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            for fname in filenames:
+                count += 1
+                if count > max_files:
+                    return
+                path = Path(dirpath) / fname
+                ext = path.suffix.lower()
+                if ext not in SCRIPT_EXTS:
+                    continue
+                low = fname.lower()
+                has_keyword = any(k in low for k in SCRIPT_KEYWORDS)
+                entry = {"name": fname, "path": str(path), "modified": iso_mtime(path),
+                         "keyword": has_keyword}
+                result.inventory["scripts"].append(entry)
+                if has_keyword or ext == ".ahk":
+                    weight = 40 if has_keyword else 30
+                    result.add(Finding(
+                        category="script", name="Скрипт / макрос",
+                        weight=weight, path=str(path),
+                        evidence=("Имя содержит макрос-контекст" if has_keyword
+                                  else "AutoHotkey-скрипт (.ahk) — инструмент макросов"),
+                        modified=iso_mtime(path)))

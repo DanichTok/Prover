@@ -7,10 +7,15 @@ from typing import Callable
 from .models import ScanResult
 from .report import build_report
 from .scanners import (
+    collect_alt_accounts,
+    collect_services,
+    collect_usb_devices,
     default_locations,
     scan_artifact_dir,
+    scan_deep_tree,
     scan_minecraft_dir,
     scan_processes,
+    scan_scripts,
     scan_tree,
 )
 from .signatures import SignatureDB
@@ -30,6 +35,10 @@ class ScanRequest:
     use_defaults: bool = True
     include_processes: bool = True
     include_artifacts: bool = True
+    include_extra: bool = False  # службы/USB/аккаунты/скрипты (GUI-разделы)
+    deep: bool = False  # глубокая проверка по магическим байтам
+    deep_root: str = ""
+    elevated: bool | None = None  # запуск с правами администратора (для отчёта)
     max_files: int = 5000
     max_hash_mb: int = 200
 
@@ -108,10 +117,30 @@ def run_scan(
         for root in request.roots:
             scan_root(root)
 
+    if request.deep and request.deep_root:
+        stage("Глубокая проверка (переименованные файлы)...")
+        scan_deep_tree(request.deep_root, db, result,
+                       max_files=max(request.max_files, 60000),
+                       max_hash_mb=request.max_hash_mb,
+                       progress_callback=progress)
+
     if request.include_processes:
         stage("Проверка запущенных процессов...")
         scan_processes(db, result)
 
+    if request.include_extra:
+        stage("Службы Windows и USB...")
+        collect_services(db, result)
+        collect_usb_devices(db, result)
+        mc_for_accounts = list(request.minecraft_dirs)
+        if request.use_defaults:
+            mc_for_accounts += [str(p) for p in locs["minecraft"] if p.is_dir()]
+        collect_alt_accounts(mc_for_accounts, result)
+        stage("Скрипты и макросы...")
+        script_roots = [Path.home() / "Downloads", Path.home() / "Desktop",
+                        Path.home() / "Documents"]
+        scan_scripts([str(p) for p in script_roots if p.is_dir()], db, result)
+
     stage("Формирование отчёта...")
-    report = build_report(request.player, result, db.version)
+    report = build_report(request.player, result, db.version, elevated=request.elevated)
     return report, result

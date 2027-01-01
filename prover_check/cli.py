@@ -40,6 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-hash-mb", type=int, default=200)
     p.add_argument("--consent", action="store_true",
                    help="Подтвердить добровольное согласие игрока (неинтерактивно)")
+    p.add_argument("--elevated-relaunch", action="store_true", help=argparse.SUPPRESS)
     return p
 
 
