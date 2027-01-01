@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "updated": "2027-01-01",
+  "notes": "Сигнатуры для обнаружения читов RASTMI/RustMe на ПК при добровольной проверке. Хэши известных образцов добавляет только стафф (SHA-256). Имена файлов читов не запускать и не скачивать для тестов на основной машине.",
+  "hashes": {},
+  "file_patterns": [
+    {"pattern": "*meriada*", "name": "Meriada (семейство чит-клиентов)", "weight": 85, "note": "Aimbot/ESP/Wallhack/CameraClip/NoFall для RustME, эпоха Forge 1.12.2"},
+    {"pattern": "*shaiba*", "name": "Shaiba (форк Meriada)", "weight": 85, "note": "Кряк/форк клиента Meriada"},
+    {"pattern": "*hex*client*", "name": "Hex Client", "weight": 85, "note": "Чит JAR для папки mods: ESP/Wallhack/Aimbot/CameraClip/NoSlowDown"},
+    {"pattern": "*nemezida*spoof*", "name": "Nemezida Spoofer / HWID-спуфер", "weight": 90, "note": "Подмена HWID для обхода бана по железу на RustMe Launcher"},
+    {"pattern": "*spoofer*", "name": "HWID Spoofer", "weight": 75, "note": "Спуфер по правилам проекта запрещён; возможны ложные срабатывания на privacy-софте — решает стафф"},
+    {"pattern": "*nemezida*", "name": "Nemezida (чит-клиент)", "weight": 80, "note": "Чит-клиент для обычного клиента RustMe"},
+    {"pattern": "*blasted*client*", "name": "Blasted (чит под лаунчер)", "weight": 80, "note": "Платный чит именно под RustMe Launcher"},
+    {"pattern": "*blasted*.dll", "name": "Blasted DLL", "weight": 80, "note": "DLL-часть чита под лаунчер"},
+    {"pattern": "*akcel*", "name": "Akcel / Akcel RML", "weight": 85, "note": "Loader+DLL чит под RustMe Launcher, OGL-хуки"},
+    {"pattern": "*aethelis*", "name": "Aethelis", "weight": 85, "note": "Форк Akcel: Loader.exe + DLL, меню Right Shift"},
+    {"pattern": "*lonsdal*", "name": "Lonsdal External (RustMe RML)", "weight": 80, "note": "External-чит под RustMe Launcher"},
+    {"pattern": "*legendline*", "name": "LegendLine", "weight": 75, "note": "Бесплатный чит-клиент для обычного клиента"},
+    {"pattern": "*jnixz*", "name": "JNI XZ Client", "weight": 80, "note": "Fabric чит для RustMe: AimAssist/TriggerBot/NameTags"},
+    {"pattern": "*jni*xz*", "name": "JNI XZ Client", "weight": 80, "note": "Fabric чит для RustMe: AimAssist/TriggerBot/NameTags"},
+    {"pattern": "*xz*client*", "name": "XZ Client (вероятно JNI XZ)", "weight": 60, "note": "Требует подтверждения именем папки/конфига"},
+    {"pattern": "*harddiskserial*", "name": "HWID changer (HardDiskSerialNumberChanger)", "weight": 65, "note": "Утилита смены серийника диска для обхода HWID-бана"},
+    {"pattern": "*hwid*spoof*", "name": "HWID Spoofer", "weight": 80, "note": "Подмена hardware ID"},
+    {"pattern": "*hwid*chang*", "name": "HWID Changer", "weight": 65, "note": "Смена hardware ID для обхода бана"},
+    {"pattern": "*serial*chang*", "name": "Serial Changer", "weight": 55, "note": "Возможна легитимная утилита — нужен контекст"},
+    {"pattern": "*rustme*.dll", "name": "DLL с именем RustMe (вероятно инжект в лаунчер)", "weight": 50, "note": "DLL чита для лаунчера; проверить, что это не файл самого лаунчера (сверить с официальным списком)"},
+    {"pattern": "*rustme*esp*", "name": "RustMe ESP DLL/чит", "weight": 70, "note": "ESP именно под RustMe"},
+    {"pattern": "*esp*.dll", "name": "ESP DLL", "weight": 40, "note": "Generic-имя: нужен контекст (пара с Loader, дата, папка)"},
+    {"pattern": "*extreme*injector*", "name": "Extreme Injector", "weight": 40, "note": "Инжектор DLL: легитимен для моддинга, но частый способ инжекта читов в Java/лаунчер"},
+    {"pattern": "*injector*.exe", "name": "Injector (generic)", "weight": 30, "note": "Generic-имя инжектора — нужен контекст"},
+    {"pattern": "*autoclicker*", "name": "Autoclicker", "weight": 35, "note": "По правилам макросы запрещены; автокликеры часто легитимны вне игры — решает стафф"},
+    {"pattern": "*bigpack*", "name": "BigPack (подозрительная сборка)", "weight": 35, "note": "В обсуждениях подозревали в стиллерах: не запускать, сверить хэш"}
+  ],
+  "folder_patterns": [
+    {"pattern": "meriada", "name": "Папка Meriada", "weight": 70, "note": "Meriada ставилась отдельной папкой в корень диска C"},
+    {"pattern": "*akcel*", "name": "Папка Akcel", "weight": 70, "note": "Папка Loader+DLL чита Akcel"},
+    {"pattern": "*aethelis*", "name": "Папка Aethelis", "weight": 70, "note": "Папка чита Aethelis"},
+    {"pattern": "*shaiba*", "name": "Папка Shaiba", "weight": 70, "note": "Папка форка Meriada"}
+  ],
+  "jar_entry_keywords": [
+    {"keyword": "meriada", "name": "Meriada внутри JAR", "weight": 75},
+    {"keyword": "shaiba", "name": "Shaiba внутри JAR", "weight": 75},
+    {"keyword": "akcel", "name": "Akcel внутри файла", "weight": 75},
+    {"keyword": "aethelis", "name": "Aethelis внутри файла", "weight": 75},
+    {"keyword": "nemezida", "name": "Nemezida внутри JAR", "weight": 70},
+    {"keyword": "hexclient", "name": "Hex Client внутри JAR", "weight": 70}
+  ],
+  "jvm_flags": [
+    {"flag": "-noverify", "name": "JVM -noverify", "weight": 25, "note": "Характерно для старых чит-клиентов (Meriada); встречается и в легаси-модах"},
+    {"flag": "-javaagent:", "name": "JVM -javaagent", "weight": 50, "note": "Подключение Java-агента — частый способ инжекта в клиент"},
+    {"flag": "-agentlib:", "name": "JVM -agentlib", "weight": 50, "note": "Native-агент JVM"},
+    {"flag": "-xbootclasspath", "name": "JVM bootclasspath подмена", "weight": 40, "note": "Подмена загрузчика классов"}
+  ],
+  "process_patterns": [
+    {"pattern": "*extreme*injector*", "name": "Extreme Injector запущен", "weight": 40},
+    {"pattern": "*process*hacker*", "name": "Process Hacker запущен", "weight": 15, "note": "Легитимный админ-инструмент; важен только в связке с инжектом DLL"},
+    {"pattern": "*spoofer*", "name": "Spoofer запущен", "weight": 75},
+    {"pattern": "*akcel*", "name": "Akcel Loader запущен", "weight": 80},
+    {"pattern": "*aethelis*", "name": "Aethelis Loader запущен", "weight": 80},
+    {"pattern": "*meriada*", "name": "Meriada запущена", "weight": 80},
+    {"pattern": "*nemezida*", "name": "Nemezida запущена", "weight": 75}
+  ],
+  "whitelist_file_patterns": [
+    "optifine*.jar",
+    "sodium*.jar",
+    "lithium*.jar",
+    "ferritecore*.jar",
+    "fabric-api*.jar",
+    "forge-*.jar",
+    "neoforge-*.jar",
+    "quilted-fabric-api*.jar",
+    "modernfix*.jar",
+    "entityculling*.jar",
+    "kontrol*.jar",
+    "kotlinforforge*.jar"
+  ]
+}
