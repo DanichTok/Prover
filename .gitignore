@@ -4,3 +4,7 @@ prover-report.json
 prover-report.html
 report.json
 report.html
+dist/
+dist-release/
+build/
+*.spec

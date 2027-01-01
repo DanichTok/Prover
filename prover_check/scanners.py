@@ -79,7 +79,7 @@ def _check_jar_entries(path: Path, db: SignatureDB, result: ScanResult, sha: str
 
 def scan_tree(root: str | Path, db: SignatureDB, result: ScanResult,
               max_files: int = 5000, max_hash_mb: int = 200,
-              record_inventory: bool = False) -> None:
+              record_inventory: bool = False, progress_callback=None) -> None:
     """Рекурсивно сканирует папку на подозрительные файлы."""
     root = Path(root)
     if not root.is_dir():
@@ -114,6 +114,8 @@ def scan_tree(root: str | Path, db: SignatureDB, result: ScanResult,
             if path.suffix.lower() not in SUSPICIOUS_EXTS:
                 continue
             count += 1
+            if progress_callback is not None and count % 200 == 0:
+                progress_callback(f"Сканирование файлов: проверено {count}...")
 
             sha, within_limit = sha256_file(path, max_hash_mb)
             if not within_limit and path.stat().st_size > max_hash_mb * 1024 * 1024:
@@ -200,7 +202,8 @@ def scan_json_for_jvm(path: Path, db: SignatureDB, result: ScanResult) -> None:
 
 
 def scan_minecraft_dir(mc_dir: str | Path, db: SignatureDB, result: ScanResult,
-                       max_files: int = 5000, max_hash_mb: int = 200) -> None:
+                       max_files: int = 5000, max_hash_mb: int = 200,
+                       progress_callback=None) -> None:
     """Сканирует одну папку .minecraft (или папку лаунчера)."""
     mc = Path(mc_dir)
     if not mc.is_dir():
@@ -211,7 +214,8 @@ def scan_minecraft_dir(mc_dir: str | Path, db: SignatureDB, result: ScanResult,
     mods = mc / "mods"
     if mods.is_dir():
         scan_tree(mods, db, result, max_files=max_files,
-                  max_hash_mb=max_hash_mb, record_inventory=True)
+                  max_hash_mb=max_hash_mb, record_inventory=True,
+                  progress_callback=progress_callback)
 
     packs = mc / "resourcepacks"
     if packs.is_dir():

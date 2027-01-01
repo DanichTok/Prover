@@ -39,6 +39,24 @@
 Требуется Python 3.11+. Внешние зависимости не обязательны
 (`psutil` улучшит сбор процессов, без него есть fallback).
 
+**Графический интерфейс (рекомендуется для скриншара):**
+
+```bash
+python gui_app.py
+# или
+python -m prover_check.gui
+# или
+python -m prover_check --gui
+```
+
+В окне: ник игрока → обязательная отметка добровольного согласия →
+«Начать проверку» → таблица находок со скорингом, двойной клик по
+находке показывает подробности, кнопки «Сохранить отчёт» (JSON+HTML)
+и «Открыть HTML-отчёт». Дополнительно можно указать папки вручную
+(кнопки «+ Папка» / «+ Папка .minecraft») и свой `signatures.json`.
+
+**Консольный режим:**
+
 ```bash
 # Windows / Linux / macOS
 python -m prover_check --player НикИгрока
@@ -90,11 +108,18 @@ Generic-софт (`Loader.exe` без DLL, Process Hacker, автокликер)
 python -m unittest discover -s tests -v
 ```
 
-Структура: `prover_check/` (сканеры, сигнатуры, скоринг, отчёты, CLI),
-`signatures/`, `docs/`, `tests/`.
+Структура: `prover_check/` (сканеры, сигнатуры, скоринг, отчёты, CLI,
+сервис сканирования, GUI на Tkinter), `gui_app.py` (точка входа GUI),
+`signatures/`, `docs/`, `packaging/` (сборка релизов), `tests/`.
 
 ## Статус
 
-MVP-каркас (этап 1 плана): ядро сканера, сигнатуры по исследованию читов
-RustMe, отчёты JSON/HTML, тесты. Далее — Windows-специфика (разбор
-Prefetch/ShellBags/USN), база хэшей, GUI. См. [`PLAN.md`](PLAN.md).
+v0.2.0: ядро сканера, сигнатуры по исследованию читов RustMe, отчёты
+JSON/HTML, GUI на Tkinter, тесты, сборка релизного ZIP
+(`packaging/build_release.py`; одиночный `.exe` на Windows собирает
+`packaging/build_windows.ps1` через PyInstaller). Далее — Windows-специфика
+(разбор Prefetch/ShellBags/USN) и база хэшей. См. [`PLAN.md`](PLAN.md).
+
+**Скачать и протестировать:** на странице GitHub Releases лежит
+`ProverCheck-v0.2.0.zip` (+ `.sha256`). Распаковать, поставить Python 3.11+,
+запустить `python gui_app.py`.
