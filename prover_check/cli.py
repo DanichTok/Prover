@@ -31,6 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Дополнительная папка для сканирования (можно несколько раз)")
     p.add_argument("--minecraft-dir", action="append", default=[],
                    help="Папка .minecraft вручную (можно несколько раз)")
+    p.add_argument("--launcher-dir", action="append", default=[],
+                   help="Папка лаунчера RustMe вручную, напр. %LOCALAPPDATA%\\RustMeLauncher\\current (можно несколько раз)")
     p.add_argument("--prefetch-dir", default="", help="Папка Prefetch вручную (Windows)")
     p.add_argument("--recent-dir", default="", help="Папка Recent вручную (Windows)")
     p.add_argument("--no-defaults", action="store_true",
@@ -79,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         player=args.player,
         roots=args.root,
         minecraft_dirs=args.minecraft_dir,
+        launcher_dirs=args.launcher_dir,
         prefetch_dir=args.prefetch_dir,
         recent_dir=args.recent_dir,
         use_defaults=not args.no_defaults,

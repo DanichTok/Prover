@@ -48,6 +48,8 @@ class ScanResult:
             "alt_accounts": [],
             "scripts": [],
             "deep_candidates": 0,
+            "launcher_structure": [],
+            "launcher_mc_dirs": [],
         }
     )
 

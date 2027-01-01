@@ -257,6 +257,28 @@ def decide_elevation(*, is_windows: bool, admin: bool, already_tried: bool) -> s
     return "relaunch"
 
 
+def build_relaunch_command(argv: list[str]) -> tuple[str, str]:
+    """(исполняемый файл, строка параметров) для перезапуска от администратора.
+
+    Замороженный .exe: запускаем сам exe с аргументами.
+    Запуск из .py:     python <путь к gui_app.py> <аргументы>.
+    Запуск модулем:    python -m prover_check.gui <аргументы>.
+    Раньше здесь всегда был sys.executable без точки входа — из исходников
+    перезапуск просто не стартовал.
+    """
+    import subprocess as _sp
+
+    marker_args = list(argv) + [ELEVATED_MARKER]
+    if getattr(sys, "frozen", False):
+        return sys.executable, _sp.list2cmdline(marker_args)
+    entry = sys.argv[0] if sys.argv else ""
+    if entry.endswith(".py"):
+        return sys.executable, _sp.list2cmdline(
+            [os.path.abspath(entry)] + marker_args)
+    return sys.executable, _sp.list2cmdline(
+        ["-m", "prover_check.gui"] + marker_args)
+
+
 def ensure_elevation(argv: list[str] | None = None) -> bool:
     """На Windows без админа — перезапуск через UAC. True = можно работать дальше."""
     args = list(sys.argv[1:]) if argv is None else list(argv)
@@ -271,9 +293,9 @@ def ensure_elevation(argv: list[str] | None = None) -> bool:
         import ctypes
         import subprocess as _sp
 
-        params = _sp.list2cmdline(args + [ELEVATED_MARKER])
+        exe_path, params = build_relaunch_command(args)
         result = ctypes.windll.shell32.ShellExecuteW(  # type: ignore[attr-defined]
-            None, "runas", sys.executable, params, None, 1)
+            None, "runas", exe_path, params, None, 1)
         if int(result) > 32:
             return False  # новый процесс запущен, этот закрываем
         ctypes.windll.user32.MessageBoxW(  # type: ignore[attr-defined]
@@ -308,6 +330,7 @@ if tk is not None:
             self.full_result: ScanResult | None = None
             self.saved_html_path: Path | None = None
             self._deep_manual_root = ""
+            self._launcher_manual_root = ""
             self._sig_path = ""
             self._admin = is_admin()
             self._limited = (
@@ -447,6 +470,13 @@ if tk is not None:
                                      state="readonly", width=30)
                 combo.pack(side="left", padx=(0, 10))
                 combo.bind("<<ComboboxSelected>>", lambda _e: self._on_mode_changed())
+            if key == "launcher":
+                tk.Button(
+                    controls, text="📁 Папка лаунчера...", bg=COLORS["card2"],
+                    fg=COLORS["text"], activebackground="#223354", relief="flat",
+                    bd=0, cursor="hand2", font=("Segoe UI", 10, "bold"),
+                    padx=14, pady=9, command=self._pick_launcher_folder,
+                ).pack(side="left", padx=(0, 8))
             action_btn = tk.Button(
                 controls, text=btn_text, bg=COLORS["accent"], fg=COLORS["accent_text"],
                 activebackground="#ffffff", relief="flat", bd=0, cursor="hand2",
@@ -557,6 +587,25 @@ if tk is not None:
                 "action_btn": action_btn, "progress": progress,
             }
 
+        def _pick_launcher_folder(self) -> None:
+            """Ручной выбор папки RustMeLauncher (напр. ...\\RustMeLauncher\\current)."""
+            initial = self._launcher_manual_root or ""
+            if not initial:
+                candidates = default_locations().get("launcher", [])
+                for cand in candidates:
+                    if cand.is_dir():
+                        initial = str(cand)
+                        break
+            path = filedialog.askdirectory(
+                title="Папка лаунчера RustMe (обычно ...\\RustMeLauncher\\current)",
+                initialdir=initial or None,
+            )
+            if not path:
+                return
+            self._launcher_manual_root = path
+            self._set_status("launcher", f"Выбрана папка лаунчера: {path} — сканирую...")
+            self._start_targeted("launcher")
+
         def _on_mode_changed(self) -> None:
             if self.mode_var.get() == MODES[3]:
                 path = filedialog.askdirectory(title="Папка для глубокой проверки")
@@ -579,6 +628,12 @@ if tk is not None:
                 tree.insert("", "end", iid=str(idx),
                             values=(row["level"], row["type"], row["name"], row["details"]),
                             tags=(row["level"],))
+            if not rows:
+                has_data = bool(self._rows.get(key))
+                hint = ("Ничего не найдено по фильтру/поиску." if has_data else
+                        "Пусто — нажмите кнопку проверки выше (или «СКАНИРОВАТЬ» этого раздела).")
+                tree.insert("", "end", iid="placeholder",
+                            values=("ИНФО", "—", hint, ""), tags=("ИНФО",))
             widgets["_visible_rows"] = rows
 
         def _on_row_selected(self, key: str) -> None:
@@ -626,7 +681,7 @@ if tk is not None:
             mode = self.mode_var.get()
             deep_root = ""
             deep = False
-            max_files = 5000
+            max_files = 2500
             if mode == MODES[1]:
                 deep, deep_root, max_files = True, str(Path.home()), 60000
             elif mode == MODES[2]:
@@ -646,6 +701,7 @@ if tk is not None:
                 deep=deep, deep_root=deep_root,
                 elevated=is_admin(),
                 max_files=max_files,
+                max_hash_mb=100,
             )
             self._begin_busy("scanner")
             self._set_status("scanner", "Проверка запущена...")
@@ -673,14 +729,22 @@ if tk is not None:
                 db = SignatureDB.load(self._sig_path) if self._sig_path else SignatureDB.default()
                 result = ScanResult()
                 if key == "launcher":
-                    mc_dirs = [r for r in (str(p) for p in default_locations()["minecraft"])
-                               if Path(r).is_dir()]
+                    if self._launcher_manual_root:
+                        launcher_dirs = [self._launcher_manual_root]
+                    else:
+                        launcher_dirs = [str(p) for p in default_locations().get("launcher", [])
+                                         if p.is_dir()]
                     report, result = run_scan(
                         ScanRequest(player=self.player_var.get().strip(),
-                                    use_defaults=False, minecraft_dirs=mc_dirs,
+                                    use_defaults=False, launcher_dirs=launcher_dirs,
                                     include_processes=False, include_artifacts=False,
                                     elevated=is_admin()),
                         db=db, progress=lambda m: self.events.put(("progress", key, m)))
+                    if not launcher_dirs:
+                        result.notes.append(
+                            "Папка RustMeLauncher не найдена автоматически. "
+                            "Нажмите «Папка лаунчера...» и выберите её вручную "
+                            "(обычно %LOCALAPPDATA%\\RustMeLauncher\\current).")
                 elif key == "processes":
                     report, result = run_scan(
                         ScanRequest(player=self.player_var.get().strip(),
@@ -825,7 +889,24 @@ if tk is not None:
                     "detail_text": f"{name}\nТип: {type_name}\n{details}\n{extra}".strip()}
 
         def _launcher_rows(self, report, result) -> list[dict]:
-            rows = [finding_to_row(f) for f in report["findings"] if f.get("category") == "jvm"]
+            launcher_roots = [
+                p[: -len(" [launcher]")] if p.endswith(" [launcher]") else p
+                for p in report.get("scanned_paths", []) if "[launcher]" in p
+            ]
+            def _in_launcher(path: str) -> bool:
+                return any(path.startswith(r) for r in launcher_roots)
+            rows = [finding_to_row(f) for f in report["findings"]
+                    if f.get("category") == "jvm" or _in_launcher(str(f.get("path", "")))]
+            for mc_dir in report["inventory"].get("launcher_mc_dirs", []):
+                rows.append(self._info_row("Клиентская папка", mc_dir, mc_dir, mc_dir,
+                                           "Найдена рекурсивно внутри папки лаунчера"))
+            for entry in report["inventory"].get("launcher_structure", []):
+                kind = "Папка" if entry.get("is_dir") else "Файл"
+                size_txt = "" if entry.get("is_dir") else f"{entry.get('size', 0)} байт"
+                rows.append(self._info_row(
+                    f"Структура лаунчера ({kind})", entry["name"],
+                    size_txt, entry["name"],
+                    f"Изменён: {entry.get('modified', '')}"))
             for mod in report["inventory"].get("mods", []):
                 rows.append(self._info_row("Мод (инвентарь)", mod["name"],
                                            mod.get("path", ""),

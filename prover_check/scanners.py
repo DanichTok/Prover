@@ -79,7 +79,8 @@ def _check_jar_entries(path: Path, db: SignatureDB, result: ScanResult, sha: str
 
 def scan_tree(root: str | Path, db: SignatureDB, result: ScanResult,
               max_files: int = 5000, max_hash_mb: int = 200,
-              record_inventory: bool = False, progress_callback=None) -> None:
+              record_inventory: bool = False, progress_callback=None,
+              skip_dirs=None, exclude_dirs=None) -> None:
     """Рекурсивно сканирует папку на подозрительные файлы."""
     root = Path(root)
     if not root.is_dir():
@@ -88,10 +89,17 @@ def scan_tree(root: str | Path, db: SignatureDB, result: ScanResult,
     result.scanned_paths.append(str(root))
     seen_folders: set[str] = set()
     count = 0
+    effective_skip = set(skip_dirs) if skip_dirs is not None else SKIP_DIRS
+    exclude = {str(Path(p)) for p in exclude_dirs} if exclude_dirs else set()
+    if str(root) in exclude:
+        return  # весь корень уже сканируется специализированным проходом
 
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        dirnames[:] = [d for d in dirnames if d not in effective_skip]
         current = Path(dirpath)
+        if str(current) in exclude:
+            dirnames[:] = []
+            continue
 
         # Папка как таковая (например, C:\Meriada)
         if current != root and str(current) not in seen_folders:
@@ -114,8 +122,8 @@ def scan_tree(root: str | Path, db: SignatureDB, result: ScanResult,
             if path.suffix.lower() not in SUSPICIOUS_EXTS:
                 continue
             count += 1
-            if progress_callback is not None and count % 200 == 0:
-                progress_callback(f"Сканирование файлов: проверено {count}...")
+            if progress_callback is not None and count % 25 == 0:
+                progress_callback(f"Сканирование файлов: проверено {count} ({fname})...")
 
             sha, within_limit = sha256_file(path, max_hash_mb)
             if not within_limit and path.stat().st_size > max_hash_mb * 1024 * 1024:
@@ -151,7 +159,8 @@ def scan_tree(root: str | Path, db: SignatureDB, result: ScanResult,
 
             # 3) паттерны имени файла
             # Generic Loader.exe дополнительно проверяем на пару Loader+DLL в той же папке.
-            for sig in db.match_file(fname, str(path)):
+            matched_file_sigs = db.match_file(fname, str(path))
+            for sig in matched_file_sigs:
                 result.add(Finding(
                     category="file",
                     name=sig["name"],
@@ -163,22 +172,27 @@ def scan_tree(root: str | Path, db: SignatureDB, result: ScanResult,
                 ))
 
             if fname.lower() == "loader.exe":
+                has_loader_pattern = any(
+                    s.get("name") == "Loader.exe" for s in matched_file_sigs)
                 siblings = {p.name.lower() for p in current.iterdir() if p.is_file()}
                 dlls = [s for s in siblings if s.endswith(".dll")]
-                w = 45 if dlls else 25
-                result.add(Finding(
-                    category="file",
-                    name="Loader.exe" + (" + DLL рядом" if dlls else " (generic)"),
-                    weight=w,
-                    path=str(path),
-                    evidence=(
-                        "Loader.exe и DLL в одной папке — типичная связка DLL-читов под лаунчер"
-                        if dlls else
-                        "Generic-имя Loader.exe: вес вырастет, если рядом DLL или папка с именем чита"
-                    ),
-                    sha256=sha,
-                    modified=iso_mtime(path),
-                ))
+                # Паттерн "*loader.exe" уже дал находку; отдельно добавляем только
+                # усиление за пару Loader+DLL, чтобы не двоить generic-сигнал.
+                if dlls or not has_loader_pattern:
+                    w = 45 if dlls else 25
+                    result.add(Finding(
+                        category="file",
+                        name="Loader.exe" + (" + DLL рядом" if dlls else " (generic)"),
+                        weight=w,
+                        path=str(path),
+                        evidence=(
+                            "Loader.exe и DLL в одной папке — типичная связка DLL-читов под лаунчер"
+                            if dlls else
+                            "Generic-имя Loader.exe: вес вырастет, если рядом DLL или папка с именем чита"
+                        ),
+                        sha256=sha,
+                        modified=iso_mtime(path),
+                    ))
 
             # 4) содержимое JAR (только имена записей)
             if path.suffix.lower() == ".jar":
@@ -266,19 +280,49 @@ def list_processes() -> list[dict]:
     return out
 
 
+def parse_ps_process_csv(text: str) -> list[dict]:
+    """CSV от `Get-CimInstance Win32_Process | ConvertTo-Csv` -> [{name,pid,exe,cmdline}]."""
+    out = []
+    reader = csv.DictReader(io.StringIO(text))
+    for row in reader:
+        if not row or not row.get("Name"):
+            continue
+        out.append({
+            "name": row.get("Name") or "",
+            "exe": row.get("ExecutablePath") or "",
+            "cmdline": (row.get("CommandLine") or "")[:1000],
+            "pid": row.get("ProcessId") or "",
+        })
+    return out
+
+
 def _list_processes_fallback() -> list[dict]:
     out = []
     if sys.platform.startswith("win"):
+        # Полный вариант без psutil: PowerShell отдаёт exe и командную строку —
+        # именно по ней видны -javaagent/-noverify у Java и лишние экземпляры игры.
         try:
             raw = subprocess.run(
-                ["tasklist", "/FO", "CSV", "/NH"],
-                capture_output=True, text=True, timeout=30, check=False,
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 "Get-CimInstance Win32_Process | "
+                 "Select-Object Name,ProcessId,ExecutablePath,CommandLine | "
+                 "ConvertTo-Csv -NoProfile"],
+                capture_output=True, text=True, timeout=45, check=False,
             ).stdout
-            for row in csv.reader(io.StringIO(raw)):
-                if len(row) >= 2:
-                    out.append({"name": row[0], "exe": "", "cmdline": "", "pid": row[1]})
+            out = parse_ps_process_csv(raw or "")
         except (OSError, subprocess.SubprocessError):
-            pass
+            out = []
+        if not out:
+            try:
+                raw = subprocess.run(
+                    ["tasklist", "/FO", "CSV", "/NH"],
+                    capture_output=True, text=True, timeout=30, check=False,
+                ).stdout
+                for row in csv.reader(io.StringIO(raw)):
+                    if len(row) >= 2:
+                        out.append({"name": row[0], "exe": "", "cmdline": "", "pid": row[1]})
+            except (OSError, subprocess.SubprocessError):
+                pass
     else:
         proc_root = Path("/proc")
         if proc_root.is_dir():
@@ -387,6 +431,7 @@ def default_locations() -> dict[str, list[Path]]:
     home = Path.home()
     locs: dict[str, list[Path]] = {
         "minecraft": [],
+        "launcher": [],
         "generic": [home / "Downloads", home / "Desktop"],
         "prefetch": [],
         "recent": [],
@@ -394,11 +439,25 @@ def default_locations() -> dict[str, list[Path]]:
     appdata = os.environ.get("APPDATA")
     if sys.platform.startswith("win"):
         roaming = Path(appdata) if appdata else home / "AppData" / "Roaming"
+        localappdata = os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local")
         locs["minecraft"] += [roaming / ".minecraft", roaming / "RustMe", roaming / "rustme"]
+        # Официальный путь лаунчера RustMe:
+        #   %LOCALAPPDATA%\RustMeLauncher\current
+        # (если current нет — берём родительскую папку целиком)
+        current = localappdata / "RustMeLauncher" / "current"
+        if current.is_dir():
+            locs["launcher"] = [current]
+        else:
+            locs["launcher"] = [
+                localappdata / "RustMeLauncher",
+                roaming / "RustMeLauncher",
+                localappdata / "RustMe",
+            ]
         locs["recent"] = [roaming / "Microsoft" / "Windows" / "Recent"]
         locs["prefetch"] = [Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Prefetch"]
     else:
         locs["minecraft"] = [home / ".minecraft"]
+        locs["launcher"] = [home / ".RustMeLauncher", home / "RustMeLauncher"]
     return locs
 
 
@@ -682,3 +741,118 @@ def scan_scripts(roots, db: SignatureDB, result: ScanResult,
                         evidence=("Имя содержит макрос-контекст" if has_keyword
                                   else "AutoHotkey-скрипт (.ahk) — инструмент макросов"),
                         modified=iso_mtime(path)))
+
+
+# ---------------------------------------------------------------------------
+# Папка лаунчера RustMe (%LOCALAPPDATA%\RustMeLauncher\current):
+# рекурсивно находим клиентские папки любой вложенности и сканируем всё.
+# ---------------------------------------------------------------------------
+
+LAUNCHER_SKIP_DIRS = SKIP_DIRS | {
+    "runtime", "jre", "jdk", "java", "libraries", "assets", "node_modules",
+}
+
+
+def _depth_below(root: Path, current: Path) -> int:
+    try:
+        return len(current.relative_to(root).parts)
+    except ValueError:
+        return 999
+
+
+def discover_mc_dirs(root, max_depth: int = 6) -> list[Path]:
+    """Находит папки, похожие на клиент Minecraft, внутри произвольного дерева.
+
+    Признаки: подпапки mods/versions/resourcepacks, launcher_profiles.json
+    или options.txt. Найденную клиентскую папку целиком не обходим глубже —
+    её содержимое разбирает scan_minecraft_dir.
+    """
+    root = Path(root)
+    found: list[Path] = []
+    if not root.is_dir():
+        return found
+    for dirpath, dirnames, filenames in os.walk(root):
+        current = Path(dirpath)
+        depth = _depth_below(root, current)
+        if depth > max_depth:
+            dirnames[:] = []
+            continue
+        dirnames[:] = [d for d in dirnames if d not in LAUNCHER_SKIP_DIRS]
+        interesting = bool(set(dirnames) & {"mods", "versions", "resourcepacks"}) \
+            or "launcher_profiles.json" in filenames \
+            or "options.txt" in filenames
+        if interesting:
+            found.append(current)
+            dirnames[:] = []  # внутрь клиентской папки не спускаемся
+    return found
+
+
+def scan_launcher_dir(root, db: SignatureDB, result: ScanResult,
+                      max_files: int = 5000, max_hash_mb: int = 200,
+                      progress_callback=None) -> None:
+    """Сканирует папку лаунчера RustMe любой структуры.
+
+    1) Снимает «карту» папки (структуру до глубины 3) в инвентарь —
+       стафф видит реальное содержимое, даже если раскладка нестандартная.
+    2) Рекурсивно находит клиентские папки и скануирует их как .minecraft.
+    3) Остальное дерево (exe/dll/jar/zip вне клиентских папок) — обычным
+       проходом, с пропуском runtime/libraries/assets (официальные файлы).
+    """
+    root = Path(root)
+    if not root.is_dir():
+        result.errors.append(f"Папка лаунчера не найдена: {root}")
+        return
+    result.scanned_paths.append(str(root) + " [launcher]")
+
+    # 1) Карта структуры (глубина <= 3, без спуска в тяжёлые служебные папки)
+    structure: list[dict] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        current = Path(dirpath)
+        depth = _depth_below(root, current)
+        if depth > 3:
+            dirnames[:] = []
+            continue
+        keep = []
+        for d in dirnames:
+            entry_path = current / d
+            structure.append({
+                "name": str(entry_path.relative_to(root)),
+                "is_dir": True,
+                "size": 0,
+                "modified": iso_mtime(entry_path),
+            })
+            if d not in LAUNCHER_SKIP_DIRS:
+                keep.append(d)
+        dirnames[:] = keep
+        if depth < 3:
+            for fname in filenames[:200]:
+                fpath = current / fname
+                try:
+                    size = fpath.stat().st_size
+                except OSError:
+                    size = 0
+                structure.append({
+                    "name": str(fpath.relative_to(root)),
+                    "is_dir": False,
+                    "size": size,
+                    "modified": iso_mtime(fpath),
+                })
+        if len(structure) > 600:
+            break
+    result.inventory["launcher_structure"].extend(structure)
+    result.notes.append(f"Лаунчер {root}: карта папки — {len(structure)} записей (глубина до 3)")
+
+    # 2) Клиентские папки внутри
+    mc_dirs = discover_mc_dirs(root)
+    for mc in mc_dirs:
+        result.inventory["launcher_mc_dirs"].append(str(mc))
+        scan_minecraft_dir(mc, db, result, max_files=max_files,
+                           max_hash_mb=max_hash_mb,
+                           progress_callback=progress_callback)
+    result.notes.append(f"Лаунчер {root}: найдено клиентских папок — {len(mc_dirs)}")
+
+    # 3) Прочие подозрительные файлы дерева (кроме уже разобранных клиентов)
+    scan_tree(root, db, result, max_files=max_files, max_hash_mb=max_hash_mb,
+              progress_callback=progress_callback,
+              skip_dirs=LAUNCHER_SKIP_DIRS,
+              exclude_dirs={str(p) for p in mc_dirs})

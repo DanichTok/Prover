@@ -29,6 +29,7 @@
     {"pattern": "*extreme*injector*", "name": "Extreme Injector", "weight": 40, "note": "Инжектор DLL: легитимен для моддинга, но частый способ инжекта читов в Java/лаунчер"},
     {"pattern": "*injector*.exe", "name": "Injector (generic)", "weight": 30, "note": "Generic-имя инжектора — нужен контекст"},
     {"pattern": "*autoclicker*", "name": "Autoclicker", "weight": 35, "note": "По правилам макросы запрещены; автокликеры часто легитимны вне игры — решает стафф"},
+    {"pattern": "*loader.exe", "name": "Loader.exe", "weight": 20, "note": "Generic-имя загрузчика DLL-читов под лаунчер; вес растёт от DLL рядом и следов запуска"},
     {"pattern": "*bigpack*", "name": "BigPack (подозрительная сборка)", "weight": 35, "note": "В обсуждениях подозревали в стиллерах: не запускать, сверить хэш"}
   ],
   "folder_patterns": [
